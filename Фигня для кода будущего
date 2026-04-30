@@ -1,0 +1,557 @@
+import tkinter as tk
+from tkinter import ttk, messagebox, simpledialog
+import json
+import random
+import os
+from datetime import datetime
+import requests
+from typing import List, Dict, Optional
+
+class QuoteApp:
+    """Главный класс приложения для управления цитатами"""
+    
+    def __init__(self, root: tk.Tk):
+        self.root = root
+        self.root.title("Менеджер цитат v1.0")
+        self.root.geometry("900x700")
+        
+        # Путь к файлу с данными
+        self.data_file = "quotes.json"
+        
+        # Загрузка данных
+        self.quotes = self.load_quotes()
+        
+        # Настройка стилей
+        self.setup_styles()
+        
+        # Создание интерфейса
+        self.create_widgets()
+        
+        # Отображение всех цитат при запуске
+        self.display_all_quotes()
+    
+    def setup_styles(self):
+        """Настройка стилей интерфейса"""
+        style = ttk.Style()
+        style.theme_use('clam')
+        
+        # Настройка цветов
+        self.bg_color = "#f0f0f0"
+        self.accent_color = "#4a90e2"
+        self.text_color = "#333333"
+        
+        self.root.configure(bg=self.bg_color)
+        
+        # Стили для кнопок
+        style.configure('Accent.TButton', 
+                       background=self.accent_color,
+                       foreground='white',
+                       borderwidth=0,
+                       focuscolor='none',
+                       font=('Arial', 10, 'bold'))
+        
+        style.map('Accent.TButton',
+                 background=[('active', '#357abd')])
+    
+    def create_widgets(self):
+        """Создание всех виджетов интерфейса"""
+        # Главный контейнер
+        main_frame = ttk.Frame(self.root, padding="10")
+        main_frame.grid(row=0, column=0, sticky=(tk.W, tk.E, tk.N, tk.S))
+        
+        # Заголовок
+        title_label = ttk.Label(main_frame, 
+                               text="Коллекция цитат",
+                               font=('Arial', 16, 'bold'))
+        title_label.grid(row=0, column=0, columnspan=2, pady=(0, 20))
+        
+        # Фрейм для добавления цитаты
+        add_frame = ttk.LabelFrame(main_frame, text="Добавить новую цитату", padding="10")
+        add_frame.grid(row=1, column=0, columnspan=2, sticky=(tk.W, tk.E), pady=(0, 10))
+        
+        # Поля ввода
+        ttk.Label(add_frame, text="Цитата:").grid(row=0, column=0, sticky=tk.W)
+        self.quote_text = tk.Text(add_frame, height=3, width=50, wrap=tk.WORD)
+        self.quote_text.grid(row=1, column=0, columnspan=2, pady=(0, 10), sticky=(tk.W, tk.E))
+        
+        ttk.Label(add_frame, text="Автор:").grid(row=2, column=0, sticky=tk.W)
+        self.author_entry = ttk.Entry(add_frame, width=40)
+        self.author_entry.grid(row=3, column=0, padx=(0, 10))
+        
+        ttk.Label(add_frame, text="Категория:").grid(row=2, column=1, sticky=tk.W)
+        self.category_entry = ttk.Entry(add_frame, width=20)
+        self.category_entry.grid(row=3, column=1)
+        
+        # Кнопка добавления
+        add_button = ttk.Button(add_frame, text="Добавить цитату", 
+                               command=self.add_quote, style='Accent.TButton')
+        add_button.grid(row=4, column=0, columnspan=2, pady=10)
+        
+        # Фрейм управления
+        control_frame = ttk.Frame(main_frame)
+        control_frame.grid(row=2, column=0, columnspan=2, pady=10)
+        
+        # Кнопки управления
+        ttk.Button(control_frame, text="Показать все", 
+                  command=self.display_all_quotes).grid(row=0, column=0, padx=5)
+        
+        ttk.Button(control_frame, text="Случайная цитата", 
+                  command=self.show_random_quote).grid(row=0, column=1, padx=5)
+        
+        ttk.Button(control_frame, text="Получить из API", 
+                  command=self.fetch_from_api).grid(row=0, column=2, padx=5)
+        
+        # Поле поиска
+        ttk.Label(control_frame, text="Поиск:").grid(row=0, column=3, padx=(20, 5))
+        self.search_entry = ttk.Entry(control_frame, width=20)
+        self.search_entry.grid(row=0, column=4, padx=5)
+        self.search_entry.bind('<KeyRelease>', self.search_quotes)
+        
+        # Фильтр по категории
+        ttk.Label(control_frame, text="Категория:").grid(row=0, column=5, padx=(20, 5))
+        self.category_filter = ttk.Combobox(control_frame, width=15, state='readonly')
+        self.category_filter.grid(row=0, column=6, padx=5)
+        self.category_filter.bind('<<ComboboxSelected>>', self.filter_by_category)
+        self.update_category_filter()
+        
+        # Фрейм для отображения цитат
+        display_frame = ttk.LabelFrame(main_frame, text="Цитаты", padding="10")
+        display_frame.grid(row=3, column=0, columnspan=2, sticky=(tk.W, tk.E, tk.N, tk.S), pady=10)
+        
+        # Создание Treeview для отображения цитат
+        columns = ('ID', 'Цитата', 'Автор', 'Категория', 'Дата')
+        self.tree = ttk.Treeview(display_frame, columns=columns, show='headings', height=10)
+        
+        # Определение заголовков
+        self.tree.heading('ID', text='ID')
+        self.tree.heading('Цитата', text='Цитата')
+        self.tree.heading('Автор', text='Автор')
+        self.tree.heading('Категория', text='Категория')
+        self.tree.heading('Дата', text='Дата добавления')
+        
+        # Настройка ширины колонок
+        self.tree.column('ID', width=50)
+        self.tree.column('Цитата', width=300)
+        self.tree.column('Автор', width=150)
+        self.tree.column('Категория', width=100)
+        self.tree.column('Дата', width=100)
+        
+        # Добавление скроллбара
+        scrollbar = ttk.Scrollbar(display_frame, orient=tk.VERTICAL, command=self.tree.yview)
+        self.tree.configure(yscrollcommand=scrollbar.set)
+        
+        self.tree.grid(row=0, column=0, sticky=(tk.W, tk.E, tk.N, tk.S))
+        scrollbar.grid(row=0, column=1, sticky=(tk.N, tk.S))
+        
+        # Привязка двойного клика для просмотра деталей
+        self.tree.bind('<Double-Button-1>', self.show_quote_details)
+        
+        # Фрейм для действий с цитатами
+        action_frame = ttk.Frame(main_frame)
+        action_frame.grid(row=4, column=0, columnspan=2, pady=10)
+        
+        ttk.Button(action_frame, text="Удалить выбранную", 
+                  command=self.delete_quote).grid(row=0, column=0, padx=5)
+        
+        ttk.Button(action_frame, text="Редактировать", 
+                  command=self.edit_quote).grid(row=0, column=1, padx=5)
+        
+        ttk.Button(action_frame, text="Копировать в буфер", 
+                  command=self.copy_to_clipboard).grid(row=0, column=2, padx=5)
+        
+        # Отображение количества цитат
+        self.count_label = ttk.Label(main_frame, text="")
+        self.count_label.grid(row=5, column=0, columnspan=2, pady=5)
+        self.update_count_label()
+        
+        # Настройка расширения окна
+        self.root.columnconfigure(0, weight=1)
+        self.root.rowconfigure(0, weight=1)
+        main_frame.columnconfigure(1, weight=1)
+        main_frame.rowconfigure(3, weight=1)
+        display_frame.columnconfigure(0, weight=1)
+        display_frame.rowconfigure(0, weight=1)
+    
+    def load_quotes(self) -> List[Dict]:
+        """Загрузка цитат из JSON файла"""
+        if os.path.exists(self.data_file):
+            try:
+                with open(self.data_file, 'r', encoding='utf-8') as f:
+                    return json.load(f)
+            except (json.JSONDecodeError, FileNotFoundError):
+                return []
+        return []
+    
+    def save_quotes(self):
+        """Сохранение цитат в JSON файл"""
+        with open(self.data_file, 'w', encoding='utf-8') as f:
+            json.dump(self.quotes, f, ensure_ascii=False, indent=2)
+    
+    def add_quote(self):
+        """Добавление новой цитаты"""
+        quote_text = self.quote_text.get("1.0", tk.END).strip()
+        author = self.author_entry.get().strip()
+        category = self.category_entry.get().strip()
+        
+        # Валидация
+        if not quote_text:
+            messagebox.showerror("Ошибка", "Введите текст цитаты")
+            return
+        
+        if not author:
+            messagebox.showerror("Ошибка", "Введите автора цитаты")
+            return
+        
+        if len(quote_text) > 500:
+            messagebox.showerror("Ошибка", "Цитата слишком длинная (максимум 500 символов)")
+            return
+        
+        if len(author) > 100:
+            messagebox.showerror("Ошибка", "Имя автора слишком длинное (максимум 100 символов)")
+            return
+        
+        # Создание новой цитаты
+        new_quote = {
+            "id": len(self.quotes) + 1,
+            "text": quote_text,
+            "author": author,
+            "category": category if category else "Без категории",
+            "date_added": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        }
+        
+        self.quotes.append(new_quote)
+        self.save_quotes()
+        
+        # Очистка полей
+        self.quote_text.delete("1.0", tk.END)
+        self.author_entry.delete(0, tk.END)
+        self.category_entry.delete(0, tk.END)
+        
+        # Обновление отображения
+        self.display_all_quotes()
+        self.update_category_filter()
+        self.update_count_label()
+        
+        messagebox.showinfo("Успех", "Цитата успешно добавлена!")
+    
+    def display_all_quotes(self):
+        """Отображение всех цитат в таблице"""
+        # Очистка текущего отображения
+        for item in self.tree.get_children():
+            self.tree.delete(item)
+        
+        # Добавление цитат в таблицу
+        for quote in self.quotes:
+            self.tree.insert('', tk.END, values=(
+                quote['id'],
+                quote['text'][:50] + '...' if len(quote['text']) > 50 else quote['text'],
+                quote['author'],
+                quote.get('category', 'Без категории'),
+                quote.get('date_added', 'Не указана')
+            ))
+        
+        self.update_count_label()
+    
+    def show_random_quote(self):
+        """Отображение случайной цитаты"""
+        if not self.quotes:
+            messagebox.showwarning("Предупреждение", "Нет доступных цитат")
+            return
+        
+        random_quote = random.choice(self.quotes)
+        self.show_quote_window(random_quote)
+    
+    def show_quote_window(self, quote: Dict):
+        """Отображение окна с деталями цитаты"""
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Цитата")
+        dialog.geometry("500x400")
+        dialog.configure(bg=self.bg_color)
+        
+        # Текст цитаты
+        quote_frame = ttk.Frame(dialog, padding="20")
+        quote_frame.pack(fill=tk.BOTH, expand=True)
+        
+        ttk.Label(quote_frame, text=f"\"{quote['text']}\"", 
+                 font=('Arial', 14), wraplength=450).pack(pady=20)
+        
+        ttk.Label(quote_frame, text=f"— {quote['author']}", 
+                 font=('Arial', 12, 'bold')).pack()
+        
+        if 'category' in quote:
+            ttk.Label(quote_frame, text=f"Категория: {quote['category']}", 
+                     font=('Arial', 10)).pack(pady=5)
+        
+        if 'date_added' in quote:
+            ttk.Label(quote_frame, text=f"Добавлено: {quote['date_added']}", 
+                     font=('Arial', 10)).pack()
+        
+        # Кнопка закрытия
+        ttk.Button(quote_frame, text="Закрыть", 
+                  command=dialog.destroy).pack(pady=20)
+    
+    def show_quote_details(self, event):
+        """Обработчик двойного клика по цитате"""
+        selected_item = self.tree.selection()
+        if not selected_item:
+            return
+        
+        item_values = self.tree.item(selected_item[0])['values']
+        quote_id = item_values[0]
+        
+        quote = next((q for q in self.quotes if q['id'] == quote_id), None)
+        if quote:
+            self.show_quote_window(quote)
+    
+    def fetch_from_api(self):
+        """Получение случайной цитаты из API"""
+        try:
+            # Использование API quotable.io
+            response = requests.get("https://api.quotable.io/random", timeout=5)
+            
+            if response.status_code == 200:
+                data = response.json()
+                
+                # Создание новой цитаты из данных API
+                new_quote = {
+                    "id": len(self.quotes) + 1,
+                    "text": data['content'],
+                    "author": data['author'],
+                    "category": "Из API",
+                    "date_added": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                }
+                
+                self.quotes.append(new_quote)
+                self.save_quotes()
+                self.display_all_quotes()
+                self.update_category_filter()
+                self.update_count_label()
+                
+                messagebox.showinfo("Успех", "Цитата из API успешно добавлена!")
+            else:
+                # Если API недоступен, используем тестовую цитату
+                self.add_test_quote()
+                
+        except requests.RequestException:
+            self.add_test_quote()
+    
+    def add_test_quote(self):
+        """Добавление тестовой цитаты при недоступности API"""
+        test_quotes = [
+            {
+                "text": "Будь собой, остальные роли уже заняты.",
+                "author": "Оскар Уайльд",
+                "category": "Мотивация"
+            },
+            {
+                "text": "Жизнь — это то, что с тобой происходит, пока ты строишь планы.",
+                "author": "Джон Леннон",
+                "category": "Философия"
+            },
+            {
+                "text": "Успех — это способность идти от поражения к поражению, не теряя оптимизма.",
+                "author": "Уинстон Черчилль",
+                "category": "Успех"
+            }
+        ]
+        
+        random_quote = random.choice(test_quotes)
+        
+        new_quote = {
+            "id": len(self.quotes) + 1,
+            "text": random_quote['text'],
+            "author": random_quote['author'],
+            "category": random_quote['category'],
+            "date_added": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        }
+        
+        self.quotes.append(new_quote)
+        self.save_quotes()
+        self.display_all_quotes()
+        self.update_category_filter()
+        self.update_count_label()
+        
+        messagebox.showinfo("Успех", "Тестовая цитата добавлена (API недоступно)")
+    
+    def search_quotes(self, event=None):
+        """Поиск цитат по тексту"""
+        search_term = self.search_entry.get().lower()
+        
+        # Очистка текущего отображения
+        for item in self.tree.get_children():
+            self.tree.delete(item)
+        
+        if not search_term:
+            self.display_all_quotes()
+            return
+        
+        # Фильтрация цитат
+        filtered_quotes = [
+            quote for quote in self.quotes 
+            if search_term in quote['text'].lower() or 
+               search_term in quote['author'].lower()
+        ]
+        
+        # Отображение отфильтрованных цитат
+        for quote in filtered_quotes:
+            self.tree.insert('', tk.END, values=(
+                quote['id'],
+                quote['text'][:50] + '...' if len(quote['text']) > 50 else quote['text'],
+                quote['author'],
+                quote.get('category', 'Без категории'),
+                quote.get('date_added', 'Не указана')
+            ))
+        
+        self.update_count_label()
+    
+    def filter_by_category(self, event=None):
+        """Фильтрация цитат по категории"""
+        category = self.category_filter.get()
+        
+        if not category or category == "Все категории":
+            self.display_all_quotes()
+            return
+        
+        # Очистка текущего отображения
+        for item in self.tree.get_children():
+            self.tree.delete(item)
+        
+        # Фильтрация по категории
+        filtered_quotes = [
+            quote for quote in self.quotes 
+            if quote.get('category', 'Без категории') == category
+        ]
+        
+        # Отображение отфильтрованных цитат
+        for quote in filtered_quotes:
+            self.tree.insert('', tk.END, values=(
+                quote['id'],
+                quote['text'][:50] + '...' if len(quote['text']) > 50 else quote['text'],
+                quote['author'],
+                quote.get('category', 'Без категории'),
+                quote.get('date_added', 'Не указана')
+            ))
+    
+    def update_category_filter(self):
+        """Обновление списка категорий в фильтре"""
+        categories = set()
+        for quote in self.quotes:
+            categories.add(quote.get('category', 'Без категории'))
+        
+        categories_list = ["Все категории"] + sorted(list(categories))
+        self.category_filter['values'] = categories_list
+        self.category_filter.set("Все категории")
+    
+    def delete_quote(self):
+        """Удаление выбранной цитаты"""
+        selected_item = self.tree.selection()
+        if not selected_item:
+            messagebox.showwarning("Предупреждение", "Выберите цитату для удаления")
+            return
+        
+        # Подтверждение удаления
+        if messagebox.askyesno("Подтверждение", "Вы уверены, что хотите удалить эту цитату?"):
+            item_values = self.tree.item(selected_item[0])['values']
+            quote_id = item_values[0]
+            
+            # Удаление из списка
+            self.quotes = [q for q in self.quotes if q['id'] != quote_id]
+            
+            # Переиндексация ID
+            for i, quote in enumerate(self.quotes, 1):
+                quote['id'] = i
+            
+            self.save_quotes()
+            self.display_all_quotes()
+            self.update_category_filter()
+            self.update_count_label()
+            
+            messagebox.showinfo("Успех", "Цитата удалена")
+    
+    def edit_quote(self):
+        """Редактирование выбранной цитаты"""
+        selected_item = self.tree.selection()
+        if not selected_item:
+            messagebox.showwarning("Предупреждение", "Выберите цитату для редактирования")
+            return
+        
+        item_values = self.tree.item(selected_item[0])['values']
+        quote_id = item_values[0]
+        
+        quote = next((q for q in self.quotes if q['id'] == quote_id), None)
+        if not quote:
+            return
+        
+        # Создание диалога редактирования
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Редактирование цитаты")
+        dialog.geometry("500x400")
+        
+        tk.Label(dialog, text="Текст цитаты:").pack()
+        text_widget = tk.Text(dialog, height=5, width=50)
+        text_widget.insert("1.0", quote['text'])
+        text_widget.pack()
+        
+        tk.Label(dialog, text="Автор:").pack()
+        author_widget = tk.Entry(dialog, width=50)
+        author_widget.insert(0, quote['author'])
+        author_widget.pack()
+        
+        tk.Label(dialog, text="Категория:").pack()
+        category_widget = tk.Entry(dialog, width=50)
+        category_widget.insert(0, quote.get('category', ''))
+        category_widget.pack()
+        
+        def save_changes():
+            new_text = text_widget.get("1.0", tk.END).strip()
+            new_author = author_widget.get().strip()
+            new_category = category_widget.get().strip()
+            
+            if not new_text or not new_author:
+                messagebox.showerror("Ошибка", "Заполните все обязательные поля")
+                return
+            
+            quote['text'] = new_text
+            quote['author'] = new_author
+            quote['category'] = new_category if new_category else "Без категории"
+            
+            self.save_quotes()
+            self.display_all_quotes()
+            self.update_category_filter()
+            
+            dialog.destroy()
+            messagebox.showinfo("Успех", "Цитата обновлена")
+        
+        tk.Button(dialog, text="Сохранить", command=save_changes).pack()
+    
+    def copy_to_clipboard(self):
+        """Копирование выбранной цитаты в буфер обмена"""
+        selected_item = self.tree.selection()
+        if not selected_item:
+            messagebox.showwarning("Предупреждение", "Выберите цитату для копирования")
+            return
+        
+        item_values = self.tree.item(selected_item[0])['values']
+        quote_id = item_values[0]
+        
+        quote = next((q for q in self.quotes if q['id'] == quote_id), None)
+        if quote:
+            text_to_copy = f"\"{quote['text']}\" — {quote['author']}"
+            self.root.clipboard_clear()
+            self.root.clipboard_append(text_to_copy)
+            messagebox.showinfo("Успех", "Цитата скопирована в буфер обмена")
+    
+    def update_count_label(self):
+        """Обновление счетчика цитат"""
+        visible_count = len(self.tree.get_children())
+        total_count = len(self.quotes)
+        self.count_label.config(text=f"Показано цитат: {visible_count} из {total_count}")
+
+def main():
+    """Точка входа в приложение"""
+    root = tk.Tk()
+    app = QuoteApp(root)
+    root.mainloop()
+
+if __name__ == "__main__":
+    main()
